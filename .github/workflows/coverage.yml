@@ -1,0 +1,268 @@
+name: Coverage
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/coverage.yml'
+  workflow_dispatch:
+    inputs:
+      repository:
+        description: 'Repository name with owner'
+        required: true
+        default: bitcoin-core/secp256k1
+        type: string
+      ref:
+        description: 'Repository reference: refs/heads/<branch>, refs/tags/<tag>, refs/pull/<PR>/head or <commit>'
+        required: true
+        default: refs/heads/master
+        type: string
+  workflow_run:
+    workflows: ["Manager"]
+    types: [requested]
+    branches: [main]
+
+concurrency:
+  group: ${{ github.workflow }}${{ github.event_name != 'pull_request' && github.run_id || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  coverage:
+    name: 'Debian stable, coverage, ${{ matrix.config.name }}'
+    runs-on: ubuntu-latest
+    container: debian:stable-slim
+    strategy:
+      fail-fast: false
+      matrix:
+        # The wide multiplication setting selects the field, scalar and
+        # 128-bit integer implementations, and the x86_64 assembly replaces
+        # C code in the 4x64 scalar implementation. No single build compiles
+        # all of that code, so these configurations together sweep it.
+        config:
+          - name: 'int128, x86_64 asm'
+            widemul: 'int128'
+            asm: 'x86_64'
+          - name: 'int128_struct, no asm'
+            widemul: 'int128_struct'
+            asm: 'OFF'
+          - name: 'int64, no asm'
+            widemul: 'int64'
+            asm: 'OFF'
+
+    steps:
+      - name: Annotate with workflow inputs
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          INPUTS_REPOSITORY: ${{ inputs.repository }}
+          INPUTS_REF: ${{ inputs.ref }}
+        run: echo "::notice title=inputs::$INPUTS_REPOSITORY $INPUTS_REF"
+
+      - name: Install dependencies
+        run: |
+          apt-get update
+          apt-get install --no-install-recommends -y ca-certificates cmake curl file gcc gcovr libc6-dev make
+
+      - name: Toolchain versions
+        run: |
+          cat /etc/os-release
+          gcc --version
+          gcov --version
+          gcovr --version
+          cmake --version
+
+      - name: Fetch source tarball
+        run: |
+          curl --location --fail --retry 5 --retry-delay 30 --retry-all-errors --output source.tar.gz https://github.com/${{ inputs.repository || 'bitcoin-core/secp256k1' }}/archive/${{ inputs.ref || 'refs/heads/master' }}.tar.gz
+          # `git archive` stores the commit ID in the pax global header,
+          # which occupies the first two 512-byte blocks of the tarball.
+          COMMIT="$(gzip -dc source.tar.gz | head -c 1024 | grep -a -o 'comment=[0-9a-f]\{40\}' | cut -d = -f 2)"
+          echo "Commit: $COMMIT"
+          test -n "$COMMIT"
+          echo "set(CTEST_UPDATE_VERSION_OVERRIDE $COMMIT)" > ctest_update_version_override.cmake
+          echo "$COMMIT" > commit.txt
+          mkdir secp256k1
+          tar -xzf source.tar.gz -C secp256k1 --strip-components=1
+          rm source.tar.gz
+
+      - name: Generate CTest configuration
+        run: |
+          cat << 'EOF' > ctest_config.cmake
+          set(CTEST_SITE "${{ github.repository }}")
+          set(CTEST_BUILD_NAME "Debian stable, coverage, ${{ matrix.config.name }}")
+          set(CTEST_SOURCE_DIRECTORY "$ENV{GITHUB_WORKSPACE}/secp256k1")
+          set(CTEST_BINARY_DIRECTORY "$ENV{GITHUB_WORKSPACE}/build")
+          set(CTEST_CMAKE_GENERATOR "Unix Makefiles")
+          # The source tree ships no CTestConfig.cmake.
+          set(CTEST_SUBMIT_URL "https://cdash.fish.foo/submit.php?project=secp256k1")
+          set(CTEST_NIGHTLY_START_TIME "00:00:00 UTC")
+          cmake_host_system_information(RESULT nproc QUERY NUMBER_OF_LOGICAL_CORES)
+          EOF
+
+      - name: CDash -- Start & Update
+        shell: ctest --script {0}
+        run: |
+          include("$ENV{GITHUB_WORKSPACE}/ctest_config.cmake")
+          ctest_start(${{ case(github.event_name == 'workflow_run', 'Nightly', format('Experimental GROUP {0}', github.event_name)) }})
+          # CTest infers the VCS type from the update command's name. With
+          # CTEST_UPDATE_VERSION_OVERRIDE set no update runs, but CTest still
+          # invokes the command to list local modifications and reports any as
+          # an update error. The command deliberately does not exist, so that
+          # check is skipped on every runner, whether or not git is installed
+          # and whether or not the tree has been patched.
+          set(CTEST_UPDATE_COMMAND not-run/git)
+          include("$ENV{GITHUB_WORKSPACE}/ctest_update_version_override.cmake")
+          ctest_update()
+
+      - name: CDash -- Configure
+        shell: ctest --extra-verbose --script {0}
+        run: |
+          include("$ENV{GITHUB_WORKSPACE}/ctest_config.cmake")
+          set(configure_opts
+            "--preset dev-mode"
+            # The source tree's own build type: -O0 and --coverage, without
+            # the VERIFY checks, whose failure branches are never taken.
+            "-DCMAKE_BUILD_TYPE=Coverage"
+            "-DSECP256K1_TEST_OVERRIDE_WIDE_MULTIPLY=${{ matrix.config.widemul }}"
+            "-DSECP256K1_ASM=${{ matrix.config.asm }}"
+            "-DCMAKE_COMPILE_WARNING_AS_ERROR=ON"
+          )
+          ctest_start(APPEND)
+          ctest_configure(OPTIONS "${configure_opts}")
+
+      - name: CDash -- Build
+        shell: ctest --extra-verbose --script {0}
+        run: |
+          include("$ENV{GITHUB_WORKSPACE}/ctest_config.cmake")
+          ctest_start(APPEND)
+          ctest_build(PARALLEL_LEVEL ${nproc})
+
+      - name: Check library and 'noverify_tests' executable
+        run: |
+          ls -l build/lib
+          file build/lib/libsecp256k1.so.*.*
+          file build/bin/noverify_tests
+          ldd build/bin/noverify_tests
+
+      - name: CDash -- Test
+        shell: ctest --script {0}
+        run: |
+          include("$ENV{GITHUB_WORKSPACE}/ctest_config.cmake")
+          ctest_start(APPEND)
+          ctest_test(
+            PARALLEL_LEVEL ${nproc}
+            RETURN_VALUE test_result
+          )
+          # ctest_test() does not fail the script when tests fail.
+          # The only signal is RETURN_VALUE (0 == all tests passed).
+          if(NOT test_result EQUAL 0)
+            message(FATAL_ERROR "Tests failed: RETURN_VALUE=${test_result}")
+          endif()
+
+      - name: CDash -- Coverage
+        shell: ctest --script {0}
+        run: |
+          include("$ENV{GITHUB_WORKSPACE}/ctest_config.cmake")
+          find_program(CTEST_COVERAGE_COMMAND gcov REQUIRED)
+          # Modules share header names such as main_impl.h, so the names of
+          # gcov's output files must preserve paths (-p) in addition to the
+          # default -l.
+          set(CTEST_COVERAGE_EXTRA_FLAGS "-l -p")
+          # Report the library code only. The contrib snippets are compiled
+          # into the tests, but are not part of the library.
+          set(CTEST_CUSTOM_COVERAGE_EXCLUDE
+            "/(contrib|examples)/"
+            "/(bench|ctime_tests|test|unit_test)[^/]*$"
+          )
+          ctest_start(APPEND)
+          ctest_coverage(RETURN_VALUE coverage_result)
+          if(NOT coverage_result EQUAL 0)
+            message(FATAL_ERROR "Coverage failed: RETURN_VALUE=${coverage_result}")
+          endif()
+
+      - name: CDash -- Submit
+        if: always()
+        shell: ctest --script {0}
+        run: |
+          include("$ENV{GITHUB_WORKSPACE}/ctest_config.cmake")
+          ctest_start(APPEND)
+          ctest_submit()
+
+      - name: Generate gcovr report
+        # CDash shows line coverage only; gcovr adds function and branch
+        # coverage. The options follow the source tree's CONTRIBUTING.md,
+        # and the exclusions match the ones in the "CDash -- Coverage" step.
+        id: gcovr
+        run: |
+          # A UTC timestamp tells apart the reports downloaded from several
+          # runs.
+          echo "timestamp=$(date -u +%Y-%m-%d_%H-%M-%S)" >> "$GITHUB_OUTPUT"
+          mkdir coverage
+          # The commit ID and the JSON tracefile are for the "merge" job.
+          cp commit.txt coverage/
+          gcovr --root secp256k1 \
+            --gcov-ignore-parse-errors=all \
+            --merge-mode-functions=separate \
+            --exclude '(.+/)?(contrib|examples)/' \
+            --exclude '(.+/)?(bench|ctime_tests|test|unit_test)[^/]*$' \
+            --html-details coverage/index.html \
+            --json coverage/coverage.json \
+            --print-summary \
+            build
+
+      - name: Upload gcovr report
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-${{ matrix.config.widemul }}-${{ steps.gcovr.outputs.timestamp }}
+          path: coverage/
+
+  merge:
+    # No single configuration compiles all of the library code, so this job
+    # merges the tracefiles of all of them into one report. It reports
+    # nothing to CDash, which does not merge coverage across builds.
+    name: 'Debian stable, coverage, merged'
+    needs: coverage
+    runs-on: ubuntu-latest
+    container: debian:stable-slim
+
+    steps:
+      - name: Install dependencies
+        run: |
+          apt-get update
+          apt-get install --no-install-recommends -y ca-certificates curl gcovr
+
+      - name: Download gcovr reports
+        uses: actions/download-artifact@v8
+        with:
+          pattern: coverage-*
+          path: reports
+
+      - name: Fetch source tarball
+        # gcovr reads the source files to render the report.
+        run: |
+          ls -l reports
+          cat reports/*/commit.txt | sort -u > commit.txt
+          cat commit.txt
+          # All configurations must have built the same commit.
+          test "$(wc -l < commit.txt)" -eq 1
+          grep -q -x '[0-9a-f]\{40\}' commit.txt
+          COMMIT="$(cat commit.txt)"
+          curl --location --fail --retry 5 --retry-delay 30 --retry-all-errors --output source.tar.gz https://github.com/${{ inputs.repository || 'bitcoin-core/secp256k1' }}/archive/$COMMIT.tar.gz
+          mkdir secp256k1
+          tar -xzf source.tar.gz -C secp256k1 --strip-components=1
+          rm source.tar.gz
+
+      - name: Generate merged gcovr report
+        id: gcovr
+        run: |
+          echo "timestamp=$(date -u +%Y-%m-%d_%H-%M-%S)" >> "$GITHUB_OUTPUT"
+          mkdir coverage
+          cp commit.txt coverage/
+          gcovr --root secp256k1 \
+            --add-tracefile 'reports/*/coverage.json' \
+            --merge-mode-functions=separate \
+            --html-details coverage/index.html \
+            --print-summary
+
+      - name: Upload merged gcovr report
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-merged-${{ steps.gcovr.outputs.timestamp }}
+          path: coverage/
