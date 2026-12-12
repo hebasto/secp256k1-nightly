@@ -31,3 +31,11 @@ A port of [bitcoin-core/secp256k1#1874](https://github.com/bitcoin-core/secp256k
 | Operating System | Toolchain | Status | Notes |
 |------------------|-----------|--------|-------|
 | [Debian](https://www.debian.org/) oldoldstable | GCC (default), [CMake 3.22.6](https://github.com/Kitware/CMake/releases/tag/v3.22.6) | [![Debian oldoldstable](https://github.com/hebasto/secp256k1-nightly/actions/workflows/debian-oldoldstable.yml/badge.svg?event=workflow_run)](https://github.com/hebasto/secp256k1-nightly/actions/workflows/debian-oldoldstable.yml?query=event%3Aworkflow_run) | Minimum required CMake version |
+
+## Test Coverage
+
+Built with the source tree's `Coverage` build type, which omits the `VERIFY` checks. CDash shows line coverage; function and branch coverage are in the [`gcovr`](https://gcovr.com/) HTML report attached to each workflow run as the `coverage-<wide multiplication>-<UTC timestamp>` artifact. No single build compiles all of the library code, so each configuration reports separately, and the `coverage-merged-<UTC timestamp>` artifact holds a `gcovr` report merged across all of them.
+
+| Operating System | Toolchain | Status | Notes |
+|------------------|-----------|--------|-------|
+| [Debian](https://www.debian.org/) stable | GCC (default) | [![Coverage](https://github.com/hebasto/secp256k1-nightly/actions/workflows/coverage.yml/badge.svg?event=workflow_run)](https://github.com/hebasto/secp256k1-nightly/actions/workflows/coverage.yml?query=event%3Aworkflow_run) | Wide multiplication: `int128` with x86_64 assembly, `int128_struct` and `int64` without assembly <br> Library code only: tests, benchmarks, examples and `contrib` snippets are excluded |
