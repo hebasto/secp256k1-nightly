@@ -26,7 +26,7 @@ concurrency:
 
 jobs:
   coverage:
-    name: 'Debian stable, coverage, ${{ matrix.config.name }}'
+    name: 'Coverage, library, ${{ matrix.config.name }}'
     runs-on: ubuntu-latest
     container: debian:stable-slim
     strategy:
@@ -63,7 +63,9 @@ jobs:
       - name: Toolchain versions
         run: |
           cat /etc/os-release
-          gcc --version
+          # The build name does not fix the toolchain, so the compiler's
+          # details go to CDash as a note.
+          gcc -v 2>&1 | tee gcc_version.txt
           gcov --version
           gcovr --version
           cmake --version
@@ -86,7 +88,7 @@ jobs:
         run: |
           cat << 'EOF' > ctest_config.cmake
           set(CTEST_SITE "${{ github.repository }}")
-          set(CTEST_BUILD_NAME "Debian stable, coverage, ${{ matrix.config.name }}")
+          set(CTEST_BUILD_NAME "Coverage, library, ${{ matrix.config.name }}")
           set(CTEST_SOURCE_DIRECTORY "$ENV{GITHUB_WORKSPACE}/secp256k1")
           set(CTEST_BINARY_DIRECTORY "$ENV{GITHUB_WORKSPACE}/build")
           set(CTEST_CMAKE_GENERATOR "Unix Makefiles")
@@ -188,6 +190,7 @@ jobs:
         run: |
           include("$ENV{GITHUB_WORKSPACE}/ctest_config.cmake")
           ctest_start(APPEND)
+          set(CTEST_NOTES_FILES "$ENV{GITHUB_WORKSPACE}/gcc_version.txt")
           ctest_submit()
           if(EXISTS "${CTEST_BINARY_DIRECTORY}/gcov.tar.bz2")
             ctest_submit(
@@ -252,7 +255,7 @@ jobs:
     # merges the tracefiles of all of them into one report. It reports
     # nothing to CDash, which merges the coverage of the Nightly builds
     # itself, in its "Aggregate Coverage" row.
-    name: 'Debian stable, coverage, merged'
+    name: 'Coverage, library, merged'
     needs: coverage
     runs-on: ubuntu-latest
     container: debian:stable-slim
