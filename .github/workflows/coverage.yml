@@ -122,6 +122,12 @@ jobs:
             "-DCMAKE_BUILD_TYPE=Coverage"
             "-DSECP256K1_TEST_OVERRIDE_WIDE_MULTIPLY=${{ matrix.config.widemul }}"
             "-DSECP256K1_ASM=${{ matrix.config.asm }}"
+            # GCC emits no code for an unused inline function, even at -O0,
+            # which leaves it out of the report instead of showing it as
+            # uncovered. The GCC manual recommends this flag for coverage
+            # builds ("Invoking gcov"). Its companion there,
+            # -fkeep-static-functions, changes nothing at -O0.
+            "-DCMAKE_C_FLAGS=-fkeep-inline-functions"
             "-DCMAKE_COMPILE_WARNING_AS_ERROR=ON"
           )
           ctest_start(APPEND)
