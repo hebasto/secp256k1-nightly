@@ -26,9 +26,15 @@ concurrency:
 
 jobs:
   alpine:
-    name: 'Alpine, Valgrind'
+    name: 'Alpine, Valgrind, broken build, launchers ${{ matrix.launchers }}'
     runs-on: ubuntu-latest
     container: alpine:latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # Demonstration only: the same broken build without and with
+        # CTest launchers.
+        launchers: ['OFF', 'ON']
 
     steps:
       - name: Annotate with workflow inputs
@@ -63,11 +69,16 @@ jobs:
           tar -xzf source.tar.gz -C secp256k1 --strip-components=1
           rm source.tar.gz
 
+      - name: Break the build
+        # Demonstration only. The header is compiled into the library and
+        # into every executable that includes `secp256k1.c`.
+        run: echo '#error "Deliberate build error"' >> secp256k1/src/ecdsa_impl.h
+
       - name: Generate CTest configuration
         run: |
           cat << 'EOF' > ctest_config.cmake
           set(CTEST_SITE "${{ github.repository }}")
-          set(CTEST_BUILD_NAME "Alpine, Valgrind")
+          set(CTEST_BUILD_NAME "Alpine, Valgrind, broken build, launchers ${{ matrix.launchers }}")
           set(CTEST_SOURCE_DIRECTORY "$ENV{GITHUB_WORKSPACE}/secp256k1")
           set(CTEST_BINARY_DIRECTORY "$ENV{GITHUB_WORKSPACE}/build")
           set(CTEST_CMAKE_GENERATOR "Unix Makefiles")
@@ -79,7 +90,7 @@ jobs:
           # source file, the full command and its exit code, instead of
           # being scraped from the build log. ctest_configure() passes the
           # setting on to the build system, which includes CTestUseLaunchers.
-          set(CTEST_USE_LAUNCHERS ON)
+          set(CTEST_USE_LAUNCHERS ${{ matrix.launchers }})
           cmake_host_system_information(RESULT nproc QUERY NUMBER_OF_LOGICAL_CORES)
           EOF
 
