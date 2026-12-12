@@ -1,0 +1,181 @@
+name: Fil-C
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/filc.yml'
+  workflow_dispatch:
+    inputs:
+      repository:
+        description: 'Repository name with owner'
+        required: true
+        default: bitcoin-core/secp256k1
+        type: string
+      ref:
+        description: 'Repository reference: refs/heads/<branch>, refs/tags/<tag>, refs/pull/<PR>/head or <commit>'
+        required: true
+        default: refs/heads/master
+        type: string
+  workflow_run:
+    workflows: ["Manager"]
+    types: [requested]
+    branches: [main]
+
+concurrency:
+  group: ${{ github.workflow }}${{ github.event_name != 'pull_request' && github.run_id || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  filc:
+    # A port of https://github.com/bitcoin-core/secp256k1/pull/2014, which
+    # builds and tests the library with Fil-C, a memory-safe implementation
+    # of C. Fil-C tracks which object every pointer belongs to and stops the
+    # program on any access outside that object's bounds.
+    name: 'Fil-C ${{ matrix.filc }}, ${{ matrix.widemul }}'
+    runs-on: ubuntu-latest
+    container: debian:stable-slim
+    strategy:
+      fail-fast: false
+      matrix:
+        filc: ['0.687']
+        widemul: [int64, int128]
+        include:
+          - filc: '0.687'
+            sha256: aab538401f78a47ab261ee79afed8c6b99e1d4848e263ae159a75b03c1288da1
+    env:
+      FILC_VERSION: ${{ matrix.filc }}
+      FILC_SHA256: ${{ matrix.sha256 }}
+
+    steps:
+      - name: Annotate with workflow inputs
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          INPUTS_REPOSITORY: ${{ inputs.repository }}
+          INPUTS_REF: ${{ inputs.ref }}
+        run: echo "::notice title=inputs::$INPUTS_REPOSITORY $INPUTS_REF"
+
+      - name: Install dependencies
+        # Fil-C ships its own compiler and libc, but neither a linker nor the
+        # kernel headers.
+        run: |
+          apt-get update
+          apt-get install --no-install-recommends -y binutils ca-certificates cmake curl file linux-libc-dev make patchelf xz-utils
+
+      - name: Install Fil-C ${{ matrix.filc }}
+        run: |
+          FILC_TARBALL="filc-${FILC_VERSION}-linux-x86_64.tar.xz"
+          curl --location --fail --retry 5 --retry-delay 30 --retry-all-errors --remote-name "https://github.com/pizlonator/fil-c/releases/download/v${FILC_VERSION}/${FILC_TARBALL}"
+          echo "${FILC_SHA256}  ${FILC_TARBALL}" | sha256sum --check
+          mkdir /opt/filc
+          tar -xf "${FILC_TARBALL}" -C /opt/filc --strip-components=1
+          rm "${FILC_TARBALL}"
+          # Fix up the library paths of the unpacked toolchain.
+          (cd /opt/filc && ./setup.sh)
+          echo "/opt/filc/build/bin" >> "$GITHUB_PATH"
+
+      - name: Toolchain versions
+        run: |
+          cat /etc/os-release
+          filcc --version
+          ld --version
+          cmake --version
+
+      - name: Fetch source tarball
+        run: |
+          curl --location --fail --retry 5 --retry-delay 30 --retry-all-errors --output source.tar.gz https://github.com/${{ inputs.repository || 'bitcoin-core/secp256k1' }}/archive/${{ inputs.ref || 'refs/heads/master' }}.tar.gz
+          # `git archive` stores the commit ID in the pax global header,
+          # which occupies the first two 512-byte blocks of the tarball.
+          COMMIT="$(gzip -dc source.tar.gz | head -c 1024 | grep -a -o 'comment=[0-9a-f]\{40\}' | cut -d = -f 2)"
+          echo "Commit: $COMMIT"
+          test -n "$COMMIT"
+          echo "set(CTEST_UPDATE_VERSION_OVERRIDE $COMMIT)" > ctest_update_version_override.cmake
+          mkdir secp256k1
+          tar -xzf source.tar.gz -C secp256k1 --strip-components=1
+          rm source.tar.gz
+
+      - name: Generate CTest configuration
+        run: |
+          cat << 'EOF' > ctest_config.cmake
+          set(CTEST_SITE "${{ github.repository }}")
+          set(CTEST_BUILD_NAME "Fil-C ${{ matrix.filc }}, ${{ matrix.widemul }}")
+          set(CTEST_SOURCE_DIRECTORY "$ENV{GITHUB_WORKSPACE}/secp256k1")
+          set(CTEST_BINARY_DIRECTORY "$ENV{GITHUB_WORKSPACE}/build")
+          set(CTEST_CMAKE_GENERATOR "Unix Makefiles")
+          # The source tree ships no CTestConfig.cmake.
+          set(CTEST_SUBMIT_URL "https://cdash.fish.foo/submit.php?project=secp256k1")
+          set(CTEST_NIGHTLY_START_TIME "00:00:00 UTC")
+          cmake_host_system_information(RESULT nproc QUERY NUMBER_OF_LOGICAL_CORES)
+          EOF
+
+      - name: CDash -- Start & Update
+        shell: ctest --script {0}
+        run: |
+          include("$ENV{GITHUB_WORKSPACE}/ctest_config.cmake")
+          ctest_start(${{ case(github.event_name == 'workflow_run', 'Nightly', format('Experimental GROUP {0}', github.event_name)) }})
+          # CTest infers the VCS type from the update command's name. With
+          # CTEST_UPDATE_VERSION_OVERRIDE set no update runs, but CTest still
+          # invokes the command to list local modifications and reports any as
+          # an update error. The command deliberately does not exist, so that
+          # check is skipped on every runner, whether or not git is installed
+          # and whether or not the tree has been patched.
+          set(CTEST_UPDATE_COMMAND not-run/git)
+          include("$ENV{GITHUB_WORKSPACE}/ctest_update_version_override.cmake")
+          ctest_update()
+
+      - name: CDash -- Configure
+        shell: ctest --extra-verbose --script {0}
+        run: |
+          include("$ENV{GITHUB_WORKSPACE}/ctest_config.cmake")
+          set(configure_opts
+            "--preset dev-mode"
+            "-DCMAKE_C_COMPILER=filcc"
+            "-DCMAKE_COMPILE_WARNING_AS_ERROR=ON"
+            "-DSECP256K1_TEST_OVERRIDE_WIDE_MULTIPLY=${{ matrix.widemul }}"
+            # As in the upstream job, the assembly is not used.
+            "-DSECP256K1_ASM=OFF"
+            # Valgrind does not work with Fil-C, which rules out the
+            # constant-time tests as well.
+            "-DSECP256K1_VALGRIND=OFF"
+            "-DSECP256K1_BUILD_CTIME_TESTS=OFF"
+          )
+          ctest_start(APPEND)
+          ctest_configure(OPTIONS "${configure_opts}")
+
+      - name: CDash -- Build
+        shell: ctest --extra-verbose --script {0}
+        run: |
+          include("$ENV{GITHUB_WORKSPACE}/ctest_config.cmake")
+          ctest_start(APPEND)
+          ctest_build(PARALLEL_LEVEL ${nproc})
+
+      - name: Check library and 'bench' executable
+        run: |
+          ls -l build/lib
+          file build/lib/libsecp256k1.so.*.*
+          file build/bin/bench
+
+      - name: CDash -- Test
+        shell: ctest --script {0}
+        env:
+          # Fil-C binaries are slower, and memory safety bugs are unlikely to
+          # depend on the iteration count, so run fewer test iterations.
+          SECP256K1_TEST_ITERS: 2
+        run: |
+          include("$ENV{GITHUB_WORKSPACE}/ctest_config.cmake")
+          ctest_start(APPEND)
+          ctest_test(
+            PARALLEL_LEVEL ${nproc}
+            RETURN_VALUE test_result
+          )
+          # ctest_test() does not fail the script when tests fail.
+          # The only signal is RETURN_VALUE (0 == all tests passed).
+          if(NOT test_result EQUAL 0)
+            message(FATAL_ERROR "Tests failed: RETURN_VALUE=${test_result}")
+          endif()
+
+      - name: CDash -- Submit
+        if: always()
+        shell: ctest --script {0}
+        run: |
+          include("$ENV{GITHUB_WORKSPACE}/ctest_config.cmake")
+          ctest_start(APPEND)
+          ctest_submit()
