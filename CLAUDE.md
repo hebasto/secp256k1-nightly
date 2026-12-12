@@ -17,6 +17,7 @@
 - Nightly workflows chain on `Manager` via `workflow_run` and report to CDash. `openbsd.yml` is a convenient starting point for a new workflow, but layout may differ per platform; what every CDash job must satisfy is:
   - it builds `bitcoin-core/secp256k1` master, or a PR merge ref while a platform fix is pending upstream, and reports the underlying master commit to CDash via `ctest_update()`; the commit ID is read from the pax global header of the source tarball, as the source tree does not record it;
   - it sets `CTEST_SUBMIT_URL` to `https://cdash.fish.foo/submit.php?project=secp256k1` and `CTEST_NIGHTLY_START_TIME` to `00:00:00 UTC` in its CTest script, as the source tree ships no `CTestConfig.cmake`;
+  - it sets `CTEST_USE_LAUNCHERS` to `ON` in its CTest script, so that CDash shows each build error and warning with its target, source file and command;
   - its `ctest_update()` uses the shared form, `set(CTEST_UPDATE_COMMAND not-run/git)` plus `CTEST_UPDATE_VERSION_OVERRIDE`, never `CTEST_GIT_COMMAND` or `CTEST_UPDATE_VERSION_ONLY`: a real git would list local modifications and report a patched tree as an update error;
   - it starts the `Nightly` group only when chained from `Manager`, and `Experimental` otherwise;
   - configure, build, and test failures each fail the job (`ctest_test()` needs the `RETURN_VALUE` check);
