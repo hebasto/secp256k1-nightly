@@ -250,7 +250,8 @@ jobs:
   merge:
     # No single configuration compiles all of the library code, so this job
     # merges the tracefiles of all of them into one report. It reports
-    # nothing to CDash, which does not merge coverage across builds.
+    # nothing to CDash, which merges the coverage of the Nightly builds
+    # itself, in its "Aggregate Coverage" row.
     name: 'Debian stable, coverage, merged'
     needs: coverage
     runs-on: ubuntu-latest
