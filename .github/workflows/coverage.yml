@@ -292,6 +292,14 @@ jobs:
           name: coverage-merged-${{ steps.gcovr.outputs.timestamp }}
           path: coverage/
 
+      - name: Upload merged gcovr report for GitHub Pages
+        # The "publish" job deploys this artifact. An artifact download needs
+        # a GitHub login and is a zip, whereas a Pages site can be browsed by
+        # anyone.
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: coverage/
+
       - name: Write job summary
         # The per-file figures, with a link to the full report, on the
         # workflow run's summary page. Python comes with gcovr, and gcovr's
@@ -335,3 +343,29 @@ jobs:
 
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
               f.write("\n".join(lines) + "\n")
+
+  publish:
+    # Publishes the latest merged report to GitHub Pages, replacing the
+    # previous one. The repository's Pages source must be "GitHub Actions".
+    # Pull requests do not publish: the "github-pages" environment accepts
+    # deployments from the default branch only.
+    name: 'Publish merged coverage report'
+    if: github.event_name != 'pull_request'
+    needs: merge
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5
+
+      - name: Write job summary
+        env:
+          PAGE_URL: ${{ steps.deployment.outputs.page_url }}
+        run: echo "The merged coverage report is published at <$PAGE_URL>." >> "$GITHUB_STEP_SUMMARY"
