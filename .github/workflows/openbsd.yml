@@ -82,6 +82,12 @@ jobs:
           # The source tree ships no CTestConfig.cmake.
           set(CTEST_SUBMIT_URL "https://cdash.fish.foo/submit.php?project=secp256k1")
           set(CTEST_NIGHTLY_START_TIME "00:00:00 UTC")
+          # Wrap each compiler and linker invocation in `ctest --launch`, so
+          # that a build error or warning is reported with the target, the
+          # source file, the full command and its exit code, instead of
+          # being scraped from the build log. ctest_configure() passes the
+          # setting on to the build system, which includes CTestUseLaunchers.
+          set(CTEST_USE_LAUNCHERS ON)
           cmake_host_system_information(RESULT nproc QUERY NUMBER_OF_LOGICAL_CORES)
           EOF
 
