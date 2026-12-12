@@ -34,7 +34,7 @@ A port of [bitcoin-core/secp256k1#1874](https://github.com/bitcoin-core/secp256k
 
 ## Test Coverage
 
-Built with the source tree's `Coverage` build type, which omits the `VERIFY` checks. CDash shows line coverage; function and branch coverage are in the [`gcovr`](https://gcovr.com/) HTML report attached to each workflow run as the `coverage-<wide multiplication>-<UTC timestamp>` artifact. No single build compiles all of the library code, so each configuration reports separately, and the `coverage-merged-<UTC timestamp>` artifact holds a `gcovr` report merged across all of them.
+Built with the source tree's `Coverage` build type, which omits the `VERIFY` checks. CDash shows line coverage; function and branch coverage are in the [`gcovr`](https://gcovr.com/) HTML report attached to each workflow run as the `coverage-<wide multiplication>-<UTC timestamp>` artifact. No single build compiles all of the library code, so each configuration reports separately, and the `coverage-merged-<UTC timestamp>` artifact holds a `gcovr` report merged across all of them. The summary page of each workflow run shows the totals of every configuration and the per-file figures of the merged report.
 
 | Operating System | Toolchain | Status | Notes |
 |------------------|-----------|--------|-------|

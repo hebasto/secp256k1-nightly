@@ -205,13 +205,36 @@ jobs:
             --html-details coverage/index.html \
             --json coverage/coverage.json \
             --print-summary \
-            build
+            build > gcovr-summary.txt
+          cat gcovr-summary.txt
 
       - name: Upload gcovr report
+        id: upload
         uses: actions/upload-artifact@v7
         with:
           name: coverage-${{ matrix.config.widemul }}-${{ steps.gcovr.outputs.timestamp }}
           path: coverage/
+
+      - name: Write job summary
+        # The totals, with a link to the full report, on the workflow run's
+        # summary page.
+        env:
+          SOURCE_URL: https://github.com/${{ inputs.repository || 'bitcoin-core/secp256k1' }}
+          ARTIFACT_URL: ${{ steps.upload.outputs.artifact-url }}
+        run: |
+          COMMIT="$(cat commit.txt)"
+          {
+            echo '### Coverage: ${{ matrix.config.name }}'
+            echo
+            echo "Library code at [\`$(echo "$COMMIT" | cut -c 1-12)\`]($SOURCE_URL/commit/$COMMIT)."
+            echo
+            echo '| | Coverage | Covered | Total |'
+            echo '|:--|--:|--:|--:|'
+            # gcovr prints, for example, "lines: 98.7% (5052 out of 5120)".
+            sed -n -E 's/^(lines|functions|branches): ([0-9.]+%) \(([0-9]+) out of ([0-9]+)\)$/| \u\1 | \2 | \3 | \4 |/p' gcovr-summary.txt
+            echo
+            echo "[Download the HTML report]($ARTIFACT_URL)."
+          } >> "$GITHUB_STEP_SUMMARY"
 
   merge:
     # No single configuration compiles all of the library code, so this job
@@ -259,10 +282,56 @@ jobs:
             --add-tracefile 'reports/*/coverage.json' \
             --merge-mode-functions=separate \
             --html-details coverage/index.html \
+            --json-summary summary.json \
             --print-summary
 
       - name: Upload merged gcovr report
+        id: upload
         uses: actions/upload-artifact@v7
         with:
           name: coverage-merged-${{ steps.gcovr.outputs.timestamp }}
           path: coverage/
+
+      - name: Write job summary
+        # The per-file figures, with a link to the full report, on the
+        # workflow run's summary page. Python comes with gcovr, and gcovr's
+        # own Markdown output needs a newer version than Debian stable has.
+        shell: python3 {0}
+        env:
+          SOURCE_URL: https://github.com/${{ inputs.repository || 'bitcoin-core/secp256k1' }}
+          ARTIFACT_URL: ${{ steps.upload.outputs.artifact-url }}
+        run: |
+          import json
+          import os
+
+          def cell(stats, kind):
+              total = stats[kind + "_total"]
+              if total == 0:
+                  return "–"
+              return f"{stats[kind + '_percent']:.1f}% ({stats[kind + '_covered']}/{total})"
+
+          def row(name, stats):
+              cells = [cell(stats, kind) for kind in ("line", "function", "branch")]
+              return f"| {name} | " + " | ".join(cells) + " |"
+
+          with open("commit.txt") as f:
+              commit = f.read().strip()
+          with open("summary.json") as f:
+              summary = json.load(f)
+
+          lines = [
+              "### Coverage: merged",
+              "",
+              f"Library code at [`{commit[:12]}`]({os.environ['SOURCE_URL']}/commit/{commit}),"
+              " merged across all configurations.",
+              "",
+              "| File | Lines | Functions | Branches |",
+              "|:--|--:|--:|--:|",
+              row("**Total**", summary),
+          ]
+          for stats in sorted(summary["files"], key=lambda stats: stats["filename"]):
+              lines.append(row(f"`{stats['filename']}`", stats))
+          lines += ["", f"[Download the HTML report]({os.environ['ARTIFACT_URL']})."]
+
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
+              f.write("\n".join(lines) + "\n")
