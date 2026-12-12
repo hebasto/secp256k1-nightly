@@ -120,6 +120,13 @@ jobs:
         run: |
           cat << 'EOF' > ctest_build.cmake
           include(ctest_config.cmake)
+          # OpenBSD's libc makes the linker warn about every use of sprintf(),
+          # whatever its arguments. The benchmarks use it with buffers that
+          # are large enough, and the suggested snprintf() is not available
+          # in C89, which the project targets.
+          set(CTEST_CUSTOM_WARNING_EXCEPTION
+            "warning: sprintf\\(\\) is often misused"
+          )
           ctest_start(APPEND)
           ctest_build(PARALLEL_LEVEL ${nproc})
           EOF
