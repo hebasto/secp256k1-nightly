@@ -160,14 +160,16 @@ jobs:
         shell: ctest --script {0}
         run: |
           include("$ENV{GITHUB_WORKSPACE}/ctest_config.cmake")
-          # Unlike ctest_coverage(), which reports line coverage only, this
-          # module packs gcov's raw output for CDash to parse, which includes
-          # branch coverage. gcov runs with the module's default options:
-          # -b for branch data, and -x to hash the paths into the names of
-          # its output files, as modules share header names such as
-          # main_impl.h.
-          include(CTestCoverageCollectGCOV)
+          # This reports line coverage only. Uploading gcov's raw output as a
+          # GcovTar file would add branch coverage, but CDash then stores a
+          # corrupted copy of any source file with functions that are
+          # compiled into several object files, and keeps such files out of
+          # its aggregate coverage.
           find_program(CTEST_COVERAGE_COMMAND gcov REQUIRED)
+          # Modules share header names such as main_impl.h, so the names of
+          # gcov's output files must preserve paths (-p) in addition to the
+          # default -l.
+          set(CTEST_COVERAGE_EXTRA_FLAGS "-l -p")
           # Report the library code only. The contrib snippets are compiled
           # into the tests, but are not part of the library.
           set(CTEST_CUSTOM_COVERAGE_EXCLUDE
@@ -175,11 +177,9 @@ jobs:
             "/(bench|ctime_tests|test|unit_test)[^/]*$"
           )
           ctest_start(APPEND)
-          ctest_coverage_collect_gcov(TARBALL "${CTEST_BINARY_DIRECTORY}/gcov.tar.bz2")
-          # The module reports no result. It writes no tarball when it finds
-          # no coverage data.
-          if(NOT EXISTS "${CTEST_BINARY_DIRECTORY}/gcov.tar.bz2")
-            message(FATAL_ERROR "Coverage failed: no tarball has been created")
+          ctest_coverage(RETURN_VALUE coverage_result)
+          if(NOT coverage_result EQUAL 0)
+            message(FATAL_ERROR "Coverage failed: RETURN_VALUE=${coverage_result}")
           endif()
 
       - name: CDash -- Submit
@@ -189,16 +189,10 @@ jobs:
           include("$ENV{GITHUB_WORKSPACE}/ctest_config.cmake")
           ctest_start(APPEND)
           ctest_submit()
-          if(EXISTS "${CTEST_BINARY_DIRECTORY}/gcov.tar.bz2")
-            ctest_submit(
-              CDASH_UPLOAD "${CTEST_BINARY_DIRECTORY}/gcov.tar.bz2"
-              CDASH_UPLOAD_TYPE GcovTar
-            )
-          endif()
 
       - name: Generate gcovr report
-        # CDash shows line and branch coverage; gcovr adds function coverage
-        # and a browsable report. The options follow the source tree's CONTRIBUTING.md,
+        # CDash shows line coverage only; gcovr adds function and branch
+        # coverage. The options follow the source tree's CONTRIBUTING.md,
         # and the exclusions match the ones in the "CDash -- Coverage" step.
         id: gcovr
         run: |
