@@ -304,6 +304,23 @@ jobs:
           name: coverage-merged-${{ steps.gcovr.outputs.timestamp }}
           path: coverage/
 
+      - name: Add a favicon for GitHub Pages
+        # The report's pages name no icon, and a browser's fallback request
+        # for /favicon.ico goes to the root of the host rather than to this
+        # site. The icon is Bitcoin Core's logo. This step follows the upload
+        # of the downloadable artifact, which is left as gcovr wrote it.
+        run: |
+          # An icon is not worth a failed job: without it, the report is
+          # published as it is.
+          if curl --location --fail --retry 3 --retry-delay 10 --retry-all-errors --output coverage/favicon.svg https://raw.githubusercontent.com/bitcoin/bitcoin/master/src/qt/res/src/bitcoin.svg; then
+            sed -i 's|<head>|<head>\n    <link rel="icon" type="image/svg+xml" href="favicon.svg"/>|' coverage/*.html
+            # Fail if any page has been left without the icon.
+            test -z "$(grep -L 'rel="icon"' coverage/*.html)"
+          else
+            echo "::warning::Could not fetch the favicon; the report is published without it."
+            rm -f coverage/favicon.svg
+          fi
+
       - name: Upload merged gcovr report for GitHub Pages
         # The "publish" job deploys this artifact. An artifact download needs
         # a GitHub login and is a zip, whereas a Pages site can be browsed by
