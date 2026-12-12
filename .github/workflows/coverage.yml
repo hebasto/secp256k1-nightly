@@ -63,9 +63,7 @@ jobs:
       - name: Toolchain versions
         run: |
           cat /etc/os-release
-          # The build name does not fix the toolchain, so the compiler's
-          # details go to CDash as a note.
-          gcc -v 2>&1 | tee gcc_version.txt
+          gcc --version
           gcov --version
           gcovr --version
           cmake --version
@@ -190,7 +188,6 @@ jobs:
         run: |
           include("$ENV{GITHUB_WORKSPACE}/ctest_config.cmake")
           ctest_start(APPEND)
-          set(CTEST_NOTES_FILES "$ENV{GITHUB_WORKSPACE}/gcc_version.txt")
           ctest_submit()
           if(EXISTS "${CTEST_BINARY_DIRECTORY}/gcov.tar.bz2")
             ctest_submit(
