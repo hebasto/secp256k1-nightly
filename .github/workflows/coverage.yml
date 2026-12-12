@@ -294,8 +294,14 @@ jobs:
             --add-tracefile 'reports/*/coverage.json' \
             --merge-mode-functions=separate \
             --html-details coverage/index.html \
+            --html-title "Code coverage of ${{ inputs.repository || 'bitcoin-core/secp256k1' }} at $(cat commit.txt)" \
             --json-summary summary.json \
             --print-summary
+          # gcovr takes the title as plain text, so turn the commit ID in
+          # the heading of each page into a link.
+          COMMIT="$(cat commit.txt)"
+          sed -i "s|\(<h1>.* at \)$COMMIT</h1>|\1<a href=\"https://github.com/${{ inputs.repository || 'bitcoin-core/secp256k1' }}/commit/$COMMIT\">$COMMIT</a></h1>|" coverage/*.html
+          test -z "$(grep -L "/commit/$COMMIT\"" coverage/*.html)"
 
       - name: Upload merged gcovr report
         id: upload
