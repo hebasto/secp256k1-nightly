@@ -149,6 +149,10 @@ jobs:
 
       - name: CDash -- Test
         shell: ctest --script {0}
+        env:
+          # The tests are randomized, so more iterations reach more of the
+          # rarely taken branches. This is 8 times the default of 16.
+          SECP256K1_TEST_ITERS: 128
         run: |
           include("$ENV{GITHUB_WORKSPACE}/ctest_config.cmake")
           ctest_start(APPEND)
