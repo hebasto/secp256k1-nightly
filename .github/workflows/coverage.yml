@@ -135,6 +135,9 @@ jobs:
           include("$ENV{GITHUB_WORKSPACE}/ctest_config.cmake")
           set(configure_opts
             "--preset dev-mode"
+            # The coverage should come from the tests only.
+            "-DSECP256K1_BUILD_BENCHMARK=OFF"
+            "-DSECP256K1_BUILD_EXAMPLES=OFF"
             # The source tree's own build type: -O0 and --coverage, without
             # the VERIFY checks, whose failure branches are never taken.
             "-DCMAKE_BUILD_TYPE=Coverage"
@@ -193,8 +196,8 @@ jobs:
           # Report the library code only. The contrib snippets are compiled
           # into the tests, but are not part of the library.
           set(CTEST_CUSTOM_COVERAGE_EXCLUDE
-            "/(contrib|examples)/"
-            "/(bench|ctime_tests|test|unit_test)[^/]*$"
+            "/contrib/"
+            "/(ctime_tests|test|unit_test)[^/]*$"
           )
           ctest_start(APPEND)
           ctest_coverage(RETURN_VALUE coverage_result)
@@ -226,8 +229,8 @@ jobs:
           gcovr --root secp256k1 \
             --gcov-suspicious-hits-threshold=140737488355330 \
             --merge-mode-functions=separate \
-            --exclude '(.+/)?(contrib|examples)/' \
-            --exclude '(.+/)?(bench|ctime_tests|test|unit_test)[^/]*$' \
+            --exclude '(.+/)?contrib/' \
+            --exclude '(.+/)?(ctime_tests|test|unit_test)[^/]*$' \
             --html-details coverage/index.html \
             --json coverage/coverage.json \
             --print-summary \
