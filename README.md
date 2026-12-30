@@ -38,7 +38,7 @@ Built with the source tree's `Coverage` build type, which omits the `VERIFY` che
 
 | Operating System | Toolchain | Status | Notes |
 |------------------|-----------|--------|-------|
-| [Debian](https://www.debian.org/) stable | GCC (default) | [![Coverage](https://github.com/hebasto/secp256k1-nightly/actions/workflows/coverage.yml/badge.svg?event=workflow_run)](https://github.com/hebasto/secp256k1-nightly/actions/workflows/coverage.yml?query=event%3Aworkflow_run) | Wide multiplication: `int128` with x86_64 assembly, `int128_struct` and `int64` without assembly <br> Library code only: tests, benchmarks, examples and `contrib` snippets are excluded |
+| [Debian](https://www.debian.org/) stable | GCC (default) | [![Coverage](https://github.com/hebasto/secp256k1-nightly/actions/workflows/coverage.yml/badge.svg?event=workflow_run)](https://github.com/hebasto/secp256k1-nightly/actions/workflows/coverage.yml?query=event%3Aworkflow_run) | Wide multiplication: `int128` with x86_64 assembly, `int128_struct` and `int64` without assembly <br> Library code only: tests and `contrib` snippets are excluded <br> Benchmarks and examples are not built |
 
 ## Memory Safety
 
