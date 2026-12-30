@@ -63,7 +63,7 @@ jobs:
       - name: Install dependencies
         run: |
           apt-get update
-          apt-get install --no-install-recommends -y ca-certificates cmake curl file gcc libc6-dev make python3-venv
+          apt-get install --no-install-recommends -y ca-certificates cmake curl gcc libc6-dev make python3-venv
 
       - &INSTALL_GCOVR
         name: Install gcovr
@@ -156,13 +156,6 @@ jobs:
           include("$ENV{GITHUB_WORKSPACE}/ctest_config.cmake")
           ctest_start(APPEND)
           ctest_build(PARALLEL_LEVEL ${nproc})
-
-      - name: Check library and 'noverify_tests' executable
-        run: |
-          ls -l build/lib
-          file build/lib/libsecp256k1.so.*.*
-          file build/bin/noverify_tests
-          ldd build/bin/noverify_tests
 
       - name: CDash -- Test
         shell: ctest --script {0}
