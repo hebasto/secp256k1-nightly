@@ -34,7 +34,7 @@ jobs:
     name: 'Coverage, library, ${{ matrix.config.name }}'
     runs-on: ubuntu-latest
     container: debian:stable-slim
-    strategy:
+    strategy: &CONFIGURATIONS
       fail-fast: false
       matrix:
         # The wide multiplication setting selects the field, scalar and
@@ -80,7 +80,8 @@ jobs:
           gcovr --version
           cmake --version
 
-      - name: Fetch source tarball
+      - &FETCH_SOURCE
+        name: Fetch source tarball
         run: |
           curl --location --fail --retry 5 --retry-delay 30 --retry-all-errors --output source.tar.gz https://github.com/${{ inputs.repository || 'bitcoin-core/secp256k1' }}/archive/${{ inputs.ref || 'refs/heads/master' }}.tar.gz
           # `git archive` stores the commit ID in the pax global header,
@@ -258,13 +259,83 @@ jobs:
             echo "[Download the HTML report]($ARTIFACT_URL)."
           } >> "$GITHUB_STEP_SUMMARY"
 
+  clang:
+    # Clang's source-based coverage of the same configurations. It is
+    # reported on the web page only, not to CDash.
+    name: 'Coverage, library, Clang, ${{ matrix.config.name }}'
+    runs-on: ubuntu-latest
+    container: debian:stable-slim
+    strategy: *CONFIGURATIONS
+
+    steps:
+      - name: Install dependencies
+        run: |
+          apt-get update
+          apt-get install --no-install-recommends -y ca-certificates clang cmake curl libc6-dev libclang-rt-dev llvm make
+
+      - name: Toolchain versions
+        run: |
+          cat /etc/os-release
+          clang --version
+          llvm-cov --version
+          cmake --version
+
+      - *FETCH_SOURCE
+
+      - name: Configure
+        run: |
+          cmake -S secp256k1 -B build --preset dev-mode \
+            -DSECP256K1_BUILD_BENCHMARK=OFF \
+            -DSECP256K1_BUILD_EXAMPLES=OFF \
+            -DCMAKE_C_COMPILER=clang \
+            `# VERIFY enables checks whose failure branches are never taken.` \
+            -DSECP256K1_APPEND_CFLAGS="-fprofile-instr-generate -fcoverage-mapping -UVERIFY" \
+            -DSECP256K1_APPEND_LDFLAGS="-fprofile-instr-generate" \
+            -DSECP256K1_TEST_OVERRIDE_WIDE_MULTIPLY=${{ matrix.config.widemul }} \
+            -DSECP256K1_ASM=${{ matrix.config.asm }} \
+            -DCMAKE_COMPILE_WARNING_AS_ERROR=ON
+
+      - name: Build
+        # The same test programs as in the "coverage" job.
+        run: cmake --build build --parallel "$(nproc)" --target noverify_tests exhaustive_tests
+
+      - name: Test
+        # Public functions have the same name in both binaries, so a shared
+        # profile would mix up their execution counts.
+        run: |
+          for binary in noverify_tests exhaustive_tests; do
+            LLVM_PROFILE_FILE="$PWD/profiles/$binary/%p.profraw" ctest --test-dir build --parallel "$(nproc)" --output-on-failure --no-tests=error --tests-regex "$binary"
+          done
+
+      - name: Export coverage
+        # The exclusions match the ones in the "coverage" job, plus the
+        # Wycheproof test vectors, which only Clang counts as code.
+        run: |
+          mkdir coverage
+          cp commit.txt coverage/
+          for binary in noverify_tests exhaustive_tests; do
+            llvm-profdata merge --sparse --output="$binary.profdata" "profiles/$binary"/*.profraw
+            llvm-cov export --format=lcov \
+              --instr-profile="$binary.profdata" \
+              --ignore-filename-regex='/(contrib|src/wycheproof)/|/(ctime_tests|test|unit_test)[^/]*$' \
+              "build/bin/$binary" > "coverage/$binary.info"
+            # Fail if there is nothing to report.
+            grep -q '^DA:' "coverage/$binary.info"
+          done
+
+      - name: Upload tracefiles
+        uses: actions/upload-artifact@v7
+        with:
+          name: clang-coverage-${{ matrix.config.widemul }}
+          path: coverage/
+
   merge:
     # No single configuration compiles all of the library code, so this job
     # merges the tracefiles of all of them into one report. It reports
     # nothing to CDash, which merges the coverage of the Nightly builds
     # itself, in its "Aggregate Coverage" row.
     name: 'Coverage, library, merged'
-    needs: coverage
+    needs: [coverage, clang]
     runs-on: ubuntu-latest
     container: debian:stable-slim
 
@@ -272,7 +343,7 @@ jobs:
       - name: Install dependencies
         run: |
           apt-get update
-          apt-get install --no-install-recommends -y ca-certificates curl python3-venv
+          apt-get install --no-install-recommends -y ca-certificates curl lcov python3-venv
 
       - *INSTALL_GCOVR
 
@@ -282,11 +353,17 @@ jobs:
           pattern: coverage-*
           path: reports
 
+      - name: Download Clang tracefiles
+        uses: actions/download-artifact@v8
+        with:
+          pattern: clang-coverage-*
+          path: clang-reports
+
       - name: Fetch source tarball
         # gcovr reads the source files to render the report.
         run: |
-          ls -l reports
-          cat reports/*/commit.txt | sort -u > commit.txt
+          ls -l reports clang-reports
+          cat reports/*/commit.txt clang-reports/*/commit.txt | sort -u > commit.txt
           cat commit.txt
           # All configurations must have built the same commit.
           test "$(wc -l < commit.txt)" -eq 1
@@ -348,7 +425,45 @@ jobs:
             rm -f coverage/favicon.svg
           fi
 
-      - name: Upload merged gcovr report for GitHub Pages
+      - name: Generate merged Clang report
+        # llvm-cov loses lines when it merges builds that compile different
+        # parts of a file, so lcov merges its tracefiles instead.
+        run: |
+          set --
+          for tracefile in clang-reports/*/*.info; do
+            set -- "$@" --add-tracefile "$tracefile"
+          done
+          # lcov's consistency checks reject some of llvm-cov's data.
+          cat << 'EOF' > lcovrc
+          branch_coverage = 1
+          check_data_consistency = 0
+          derive_function_end_line = 0
+          EOF
+          lcov --config-file lcovrc "$@" --output-file clang-merged.info
+          # Each binary has its own copy of a static function, so count the
+          # functions that are defined at the same place as one.
+          genhtml --config-file lcovrc clang-merged.info \
+            --filter brace,blank,function \
+            --merge-aliases \
+            --flat \
+            --prefix "$PWD/secp256k1" \
+            --title "${{ inputs.repository || 'bitcoin-core/secp256k1' }} at $(cat commit.txt), Clang" \
+            --output-directory clang-coverage > genhtml.log
+          cat genhtml.log
+
+      - name: Upload merged Clang report
+        id: upload-clang
+        uses: actions/upload-artifact@v7
+        with:
+          name: clang-coverage-merged-${{ steps.gcovr.outputs.timestamp }}
+          path: clang-coverage/
+
+      - name: Add the Clang report to the GitHub Pages site
+        # A deployment replaces the whole site, so both reports are published
+        # together.
+        run: mv clang-coverage coverage/clang
+
+      - name: Upload merged reports for GitHub Pages
         # The "publish" job deploys this artifact. An artifact download needs
         # a GitHub login and is a zip, whereas a Pages site can be browsed by
         # anyone.
@@ -363,6 +478,7 @@ jobs:
         env:
           SOURCE_URL: https://github.com/${{ inputs.repository || 'bitcoin-core/secp256k1' }}
           ARTIFACT_URL: ${{ steps.upload.outputs.artifact-url }}
+          CLANG_ARTIFACT_URL: ${{ steps.upload-clang.outputs.artifact-url }}
         run: |
           COMMIT="$(cat commit.txt)"
           {
@@ -371,11 +487,20 @@ jobs:
             echo "Library code at [\`$(echo "$COMMIT" | cut -c 1-12)\`]($SOURCE_URL/commit/$COMMIT), merged across all configurations."
             echo
             echo "[Download the HTML report]($ARTIFACT_URL)."
+            echo
+            echo '### Coverage: merged, Clang'
+            echo
+            echo '| | Coverage | Covered | Total |'
+            echo '|:--|--:|--:|--:|'
+            # genhtml prints, for example, "lines...: 98.7% (8421 of 8532 lines)".
+            sed -n -E 's/^ *(lines|functions|branches)\.*: ([0-9.]+%) \(([0-9]+) of ([0-9]+) .*$/| \u\1 | \2 | \3 | \4 |/p' genhtml.log
+            echo
+            echo "[Download the HTML report]($CLANG_ARTIFACT_URL)."
           } >> "$GITHUB_STEP_SUMMARY"
 
   publish:
-    # Publishes the latest merged report to GitHub Pages, replacing the
-    # previous one. The repository's Pages source must be "GitHub Actions".
+    # Publishes the latest merged reports to GitHub Pages, replacing the
+    # previous ones. The repository's Pages source must be "GitHub Actions".
     # Pull requests do not publish: the "github-pages" environment accepts
     # deployments from the default branch only.
     name: 'Publish merged coverage report'
