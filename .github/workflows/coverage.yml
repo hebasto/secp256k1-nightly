@@ -138,6 +138,8 @@ jobs:
             # The source tree's own build type: -O0 and --coverage, without
             # the VERIFY checks, whose failure branches are never taken.
             "-DCMAKE_BUILD_TYPE=Coverage"
+            # Record condition coverage too.
+            "-DCMAKE_C_FLAGS=-fcondition-coverage"
             "-DSECP256K1_TEST_OVERRIDE_WIDE_MULTIPLY=${{ matrix.config.widemul }}"
             "-DSECP256K1_ASM=${{ matrix.config.asm }}"
             "-DCMAKE_COMPILE_WARNING_AS_ERROR=ON"
@@ -209,9 +211,10 @@ jobs:
           ctest_submit()
 
       - name: Generate gcovr report
-        # CDash shows line coverage only; gcovr adds function and branch
-        # coverage. The options follow the source tree's CONTRIBUTING.md,
-        # and the exclusions match the ones in the "CDash -- Coverage" step.
+        # CDash shows line coverage only; gcovr adds function, branch and
+        # condition coverage. The options follow the source tree's
+        # CONTRIBUTING.md, and the exclusions match the ones in the
+        # "CDash -- Coverage" step.
         id: gcovr
         run: |
           # A UTC timestamp tells apart the reports downloaded from several
@@ -254,7 +257,7 @@ jobs:
             echo '| | Coverage | Covered | Total |'
             echo '|:--|--:|--:|--:|'
             # gcovr prints, for example, "lines: 98.7% (5052 out of 5120)".
-            sed -n -E 's/^(lines|functions|branches): ([0-9.]+%) \(([0-9]+) out of ([0-9]+)\)$/| \u\1 | \2 | \3 | \4 |/p' gcovr-summary.txt
+            sed -n -E 's/^(lines|functions|branches|conditions): ([0-9.]+%) \(([0-9]+) out of ([0-9]+)\)$/| \u\1 | \2 | \3 | \4 |/p' gcovr-summary.txt
             echo
             echo "[Download the HTML report]($ARTIFACT_URL)."
           } >> "$GITHUB_STEP_SUMMARY"
@@ -359,7 +362,8 @@ jobs:
 
       - name: Write job summary
         # The per-file figures, with a link to the full report, on the
-        # workflow run's summary page.
+        # workflow run's summary page. gcovr's Markdown output does not
+        # include condition coverage; it is in the HTML report.
         env:
           SOURCE_URL: https://github.com/${{ inputs.repository || 'bitcoin-core/secp256k1' }}
           ARTIFACT_URL: ${{ steps.upload.outputs.artifact-url }}
