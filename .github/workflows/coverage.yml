@@ -70,7 +70,7 @@ jobs:
 
       - name: Fetch source tarball
         run: |
-          curl --location --fail --retry 5 --retry-delay 30 --retry-all-errors --output source.tar.gz https://github.com/${{ inputs.repository || 'bitcoin-core/secp256k1' }}/archive/${{ inputs.ref || 'refs/heads/master' }}.tar.gz
+          curl --location --fail --retry 5 --retry-delay 30 --retry-all-errors --output source.tar.gz https://github.com/${{ inputs.repository || 'hebasto/secp256k1' }}/archive/${{ inputs.ref || 'refs/heads/261212-exhaustive-scalar.1' }}.tar.gz
           # `git archive` stores the commit ID in the pax global header,
           # which occupies the first two 512-byte blocks of the tarball.
           COMMIT="$(gzip -dc source.tar.gz | head -c 1024 | grep -a -o 'comment=[0-9a-f]\{40\}' | cut -d = -f 2)"
@@ -128,6 +128,12 @@ jobs:
             "-DCMAKE_BUILD_TYPE=Coverage"
             "-DSECP256K1_TEST_OVERRIDE_WIDE_MULTIPLY=${{ matrix.config.widemul }}"
             "-DSECP256K1_ASM=${{ matrix.config.asm }}"
+            # GCC emits no code for an unused inline function, even at -O0,
+            # which leaves it out of the report instead of showing it as
+            # uncovered. The GCC manual recommends this flag for coverage
+            # builds ("Invoking gcov"). Its companion there,
+            # -fkeep-static-functions, changes nothing at -O0.
+            "-DCMAKE_C_FLAGS=-fkeep-inline-functions"
             "-DCMAKE_COMPILE_WARNING_AS_ERROR=ON"
           )
           ctest_start(APPEND)
@@ -230,7 +236,7 @@ jobs:
         # The totals, with a link to the full report, on the workflow run's
         # summary page.
         env:
-          SOURCE_URL: https://github.com/${{ inputs.repository || 'bitcoin-core/secp256k1' }}
+          SOURCE_URL: https://github.com/${{ inputs.repository || 'hebasto/secp256k1' }}
           ARTIFACT_URL: ${{ steps.upload.outputs.artifact-url }}
         run: |
           COMMIT="$(cat commit.txt)"
@@ -279,7 +285,7 @@ jobs:
           test "$(wc -l < commit.txt)" -eq 1
           grep -q -x '[0-9a-f]\{40\}' commit.txt
           COMMIT="$(cat commit.txt)"
-          curl --location --fail --retry 5 --retry-delay 30 --retry-all-errors --output source.tar.gz https://github.com/${{ inputs.repository || 'bitcoin-core/secp256k1' }}/archive/$COMMIT.tar.gz
+          curl --location --fail --retry 5 --retry-delay 30 --retry-all-errors --output source.tar.gz https://github.com/${{ inputs.repository || 'hebasto/secp256k1' }}/archive/$COMMIT.tar.gz
           mkdir secp256k1
           tar -xzf source.tar.gz -C secp256k1 --strip-components=1
           rm source.tar.gz
@@ -294,13 +300,13 @@ jobs:
             --add-tracefile 'reports/*/coverage.json' \
             --merge-mode-functions=separate \
             --html-details coverage/index.html \
-            --html-title "Code coverage of ${{ inputs.repository || 'bitcoin-core/secp256k1' }} at $(cat commit.txt)" \
+            --html-title "Code coverage of ${{ inputs.repository || 'hebasto/secp256k1' }} at $(cat commit.txt)" \
             --json-summary summary.json \
             --print-summary
           # gcovr takes the title as plain text, so turn the commit ID in
           # the heading of each page into a link.
           COMMIT="$(cat commit.txt)"
-          sed -i "s|\(<h1>.* at \)$COMMIT</h1>|\1<a href=\"https://github.com/${{ inputs.repository || 'bitcoin-core/secp256k1' }}/commit/$COMMIT\">$COMMIT</a></h1>|" coverage/*.html
+          sed -i "s|\(<h1>.* at \)$COMMIT</h1>|\1<a href=\"https://github.com/${{ inputs.repository || 'hebasto/secp256k1' }}/commit/$COMMIT\">$COMMIT</a></h1>|" coverage/*.html
           test -z "$(grep -L "/commit/$COMMIT\"" coverage/*.html)"
 
       - name: Upload merged gcovr report
@@ -341,7 +347,7 @@ jobs:
         # own Markdown output needs a newer version than Debian stable has.
         shell: python3 {0}
         env:
-          SOURCE_URL: https://github.com/${{ inputs.repository || 'bitcoin-core/secp256k1' }}
+          SOURCE_URL: https://github.com/${{ inputs.repository || 'hebasto/secp256k1' }}
           ARTIFACT_URL: ${{ steps.upload.outputs.artifact-url }}
         run: |
           import json
