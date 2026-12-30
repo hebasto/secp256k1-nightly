@@ -443,7 +443,7 @@ jobs:
           # Each binary has its own copy of a static function, so count the
           # functions that are defined at the same place as one.
           genhtml --config-file lcovrc clang-merged.info \
-            --filter brace,blank,function \
+            --filter brace,blank,function,region \
             --merge-aliases \
             --flat \
             --prefix "$PWD/secp256k1" \
