@@ -28,6 +28,9 @@ env:
   # Installed from PyPI, as Debian stable has an older version. The version is
   # pinned, as the steps below depend on the layout of gcovr's HTML.
   GCOVR_VERSION: '8.9'
+  # Installed from the release tarball, as Debian stable has an older version.
+  LCOV_VERSION: '2.6'
+  LCOV_SHA256: 67a45db99b8ef0260c3fac9a2e3749fd8fa350a15e235dd3c29b356d97755c75
 
 jobs:
   coverage:
@@ -344,9 +347,20 @@ jobs:
       - name: Install dependencies
         run: |
           apt-get update
-          apt-get install --no-install-recommends -y ca-certificates curl lcov python3-venv
+          apt-get install --no-install-recommends -y ca-certificates curl libcapture-tiny-perl libdatetime-perl libtimedate-perl python3-venv
 
       - *INSTALL_GCOVR
+
+      - name: Install LCOV
+        # The tools are Perl scripts that run from the unpacked tarball.
+        run: |
+          LCOV_TARBALL="lcov-${LCOV_VERSION}.tar.gz"
+          curl --location --fail --retry 5 --retry-delay 30 --retry-all-errors --remote-name "https://github.com/linux-test-project/lcov/releases/download/v${LCOV_VERSION}/${LCOV_TARBALL}"
+          echo "${LCOV_SHA256}  ${LCOV_TARBALL}" | sha256sum --check
+          mkdir /opt/lcov
+          tar -xf "${LCOV_TARBALL}" -C /opt/lcov --strip-components=1
+          rm "${LCOV_TARBALL}"
+          echo /opt/lcov/bin >> "$GITHUB_PATH"
 
       - name: Download gcovr reports
         uses: actions/download-artifact@v8
@@ -421,7 +435,6 @@ jobs:
           cat << 'EOF' > lcovrc
           branch_coverage = 1
           check_data_consistency = 0
-          derive_function_end_line = 0
           EOF
           lcov --config-file lcovrc "$@" --output-file clang-merged.info
           # Each binary has its own copy of a static function, so count the
