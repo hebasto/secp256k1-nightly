@@ -309,7 +309,8 @@ jobs:
 
       - name: Export coverage
         # The exclusions match the ones in the "coverage" job, plus the
-        # Wycheproof test vectors, which only Clang counts as code.
+        # Wycheproof test vectors and the macros in the public headers, which
+        # only Clang counts as code.
         run: |
           mkdir coverage
           cp commit.txt coverage/
@@ -317,7 +318,7 @@ jobs:
             llvm-profdata merge --sparse --output="$binary.profdata" "profiles/$binary"/*.profraw
             llvm-cov export --format=lcov \
               --instr-profile="$binary.profdata" \
-              --ignore-filename-regex='/(contrib|src/wycheproof)/|/(ctime_tests|test|unit_test)[^/]*$' \
+              --ignore-filename-regex='/(contrib|include|src/wycheproof)/|/(ctime_tests|test|unit_test)[^/]*$' \
               "build/bin/$binary" > "coverage/$binary.info"
             # Fail if there is nothing to report.
             grep -q '^DA:' "coverage/$binary.info"
