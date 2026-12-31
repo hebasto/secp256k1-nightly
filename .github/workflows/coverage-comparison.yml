@@ -1,0 +1,287 @@
+name: Coverage Comparison
+# Compares the GCC gcov-based coverage of two commits. Unlike "Coverage", it
+# reports nothing to CDash and does not publish to GitHub Pages, so it can be
+# run for a pull request without replacing the reports for `master`.
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/coverage-comparison.yml'
+  workflow_dispatch:
+    inputs:
+      repository:
+        description: 'Repository name with owner'
+        required: true
+        default: bitcoin-core/secp256k1
+        type: string
+      ref:
+        description: 'Repository reference: refs/heads/<branch>, refs/tags/<tag>, refs/pull/<PR>/head or <full commit ID>'
+        required: true
+        default: refs/heads/master
+        type: string
+      baseline:
+        description: 'Reference to compare with. Default: where <ref> branched off upstream master, or the latest release if <ref> is on master'
+        required: false
+        type: string
+
+concurrency:
+  group: ${{ github.workflow }}${{ github.event_name != 'pull_request' && github.run_id || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  REPOSITORY: ${{ inputs.repository || 'bitcoin-core/secp256k1' }}
+  # Keep these versions the same as in coverage.yml.
+  GCOVR_VERSION: '8.9'
+  LCOV_VERSION: '2.6'
+  LCOV_SHA256: 67a45db99b8ef0260c3fac9a2e3749fd8fa350a15e235dd3c29b356d97755c75
+
+jobs:
+  commits:
+    # Resolves the references once, so that all jobs use the same commits.
+    name: 'Coverage comparison, commits'
+    runs-on: ubuntu-latest
+    outputs:
+      baseline: ${{ steps.resolve.outputs.baseline }}
+      current: ${{ steps.resolve.outputs.current }}
+
+    steps:
+      - name: Resolve commits
+        id: resolve
+        env:
+          REF: ${{ inputs.ref || 'refs/heads/master' }}
+          BASELINE: ${{ inputs.baseline }}
+        run: |
+          git init --quiet --bare repo.git
+          cd repo.git
+          git fetch --quiet --filter=tree:0 https://github.com/bitcoin-core/secp256k1 '+refs/heads/master:refs/heads/master' '+refs/tags/v*:refs/tags/v*'
+          resolve() {
+            git fetch --quiet --no-tags --filter=tree:0 "https://github.com/$REPOSITORY" "$1" &&
+              git rev-parse --verify 'FETCH_HEAD^{commit}'
+          }
+          CURRENT="$(resolve "$REF")"
+          if [ -n "$BASELINE" ]; then
+            BASELINE="$(resolve "$BASELINE")"
+          else
+            BASELINE="$(git merge-base refs/heads/master "$CURRENT")"
+            if [ "$BASELINE" = "$CURRENT" ]; then
+              BASELINE="$(git rev-parse --verify "$(git describe --tags --abbrev=0 --match 'v*' "$CURRENT^")^{commit}")"
+            fi
+          fi
+          echo "Baseline: $BASELINE"
+          echo "Current:  $CURRENT"
+          test "$BASELINE" != "$CURRENT"
+          echo "baseline=$BASELINE" >> "$GITHUB_OUTPUT"
+          echo "current=$CURRENT" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: 'Coverage comparison, ${{ matrix.config.name }}'
+    needs: commits
+    runs-on: ubuntu-latest
+    container: debian:stable-slim
+    strategy:
+      fail-fast: false
+      matrix:
+        # The same configurations as in coverage.yml.
+        config:
+          - name: 'int128, x86_64 asm'
+            widemul: 'int128'
+            asm: 'x86_64'
+          - name: 'int128_struct, no asm'
+            widemul: 'int128_struct'
+            asm: 'OFF'
+          - name: 'int64, no asm'
+            widemul: 'int64'
+            asm: 'OFF'
+
+    steps:
+      - name: Install dependencies
+        run: |
+          apt-get update
+          apt-get install --no-install-recommends -y ca-certificates cmake curl gcc libc6-dev make python3-venv
+
+      - &INSTALL_GCOVR
+        name: Install gcovr
+        run: |
+          python3 -m venv /opt/gcovr
+          /opt/gcovr/bin/pip install "gcovr==$GCOVR_VERSION"
+          echo /opt/gcovr/bin >> "$GITHUB_PATH"
+
+      - &FETCH_SOURCES
+        name: Fetch source tarballs
+        env:
+          BASELINE: ${{ needs.commits.outputs.baseline }}
+          CURRENT: ${{ needs.commits.outputs.current }}
+        run: |
+          fetch() {
+            curl --location --fail --retry 5 --retry-delay 30 --retry-all-errors --output source.tar.gz "https://github.com/$REPOSITORY/archive/$2.tar.gz"
+            mkdir "$1"
+            tar -xzf source.tar.gz -C "$1" --strip-components=1
+            rm source.tar.gz
+          }
+          fetch baseline "$BASELINE"
+          fetch current "$CURRENT"
+
+      - name: Build
+        run: |
+          for side in baseline current; do
+            cmake -S "$side" -B "build-$side" --preset dev-mode \
+              -DSECP256K1_BUILD_BENCHMARK=OFF \
+              -DSECP256K1_BUILD_EXAMPLES=OFF \
+              -DCMAKE_BUILD_TYPE=Coverage \
+              -DSECP256K1_TEST_OVERRIDE_WIDE_MULTIPLY=${{ matrix.config.widemul }} \
+              -DSECP256K1_ASM=${{ matrix.config.asm }}
+            cmake --build "build-$side" --parallel "$(nproc)" --target noverify_tests exhaustive_tests
+          done
+
+      - name: Test
+        # The tests use random data, so some lines are covered in some runs
+        # only. The same seed on both sides avoids such differences. CTest
+        # cannot pass a seed. As with CTest, each test runs in a process of
+        # its own, so a changed test does not affect the data of the others.
+        env:
+          SEED: 000102030405060708090a0b0c0d0e0f
+        run: |
+          for side in baseline current; do
+            "build-$side/bin/noverify_tests" --list_tests | sed -n -E 's/^\t\[ *[0-9]+\] ([^ ]+).*$/\1/p' > "tests-$side.txt"
+            wc -l "tests-$side.txt"
+            test -s "tests-$side.txt"
+            xargs -P "$(nproc)" -I '{}' "build-$side/bin/noverify_tests" --target='{}' --seed="$SEED" < "tests-$side.txt" > "log-$side.txt" || { cat "log-$side.txt"; exit 1; }
+            # 2 is the default number of iterations.
+            "build-$side/bin/exhaustive_tests" 2 "$SEED"
+          done
+
+      - name: Export coverage
+        # The options are the same as in coverage.yml.
+        run: |
+          mkdir reports
+          for side in baseline current; do
+            gcovr --root "$side" \
+              --gcov-suspicious-hits-threshold=140737488355330 \
+              --merge-mode-functions=separate \
+              --exclude '(.+/)?contrib/' \
+              --exclude '(.+/)?(ctime_tests|test|unit_test)[^/]*$' \
+              --json "reports/$side.json" \
+              --print-summary \
+              "build-$side"
+          done
+
+      - name: Upload tracefiles
+        uses: actions/upload-artifact@v7
+        with:
+          name: tracefiles-${{ matrix.config.widemul }}
+          path: reports/
+
+  compare:
+    name: 'Coverage comparison, report'
+    needs: [commits, build]
+    runs-on: ubuntu-latest
+    container: debian:stable-slim
+
+    steps:
+      - name: Install dependencies
+        run: |
+          apt-get update
+          apt-get install --no-install-recommends -y ca-certificates curl git libcapture-tiny-perl libdatetime-perl libtimedate-perl python3-venv
+
+      - *INSTALL_GCOVR
+
+      - name: Install LCOV
+        # The tools are Perl scripts that run from the unpacked tarball.
+        run: |
+          LCOV_TARBALL="lcov-${LCOV_VERSION}.tar.gz"
+          curl --location --fail --retry 5 --retry-delay 30 --retry-all-errors --remote-name "https://github.com/linux-test-project/lcov/releases/download/v${LCOV_VERSION}/${LCOV_TARBALL}"
+          echo "${LCOV_SHA256}  ${LCOV_TARBALL}" | sha256sum --check
+          mkdir /opt/lcov
+          tar -xf "${LCOV_TARBALL}" -C /opt/lcov --strip-components=1
+          rm "${LCOV_TARBALL}"
+          echo /opt/lcov/bin >> "$GITHUB_PATH"
+
+      - *FETCH_SOURCES
+
+      - name: Download tracefiles
+        uses: actions/download-artifact@v8
+        with:
+          pattern: tracefiles-*
+          path: reports
+
+      - name: Generate comparison report
+        run: |
+          for side in baseline current; do
+            set --
+            for tracefile in reports/*/"$side.json"; do
+              set -- "$@" --add-tracefile "$tracefile"
+            done
+            gcovr --root "$side" "$@" --merge-mode-functions=separate --lcov "$side.info"
+          done
+          # `git diff` exits with 1 if there are differences.
+          git diff --no-index --src-prefix="$PWD/" --dst-prefix="$PWD/" baseline/src current/src > source.diff || test $? -eq 1
+          # --show-details makes LCOV 2.6 crash in this mode.
+          genhtml current.info \
+            --baseline-file baseline.info \
+            --diff-file source.diff \
+            --substitute 's#/baseline/src/#/current/src/#' \
+            --branch-coverage \
+            --filter brace,blank,function,region \
+            --flat \
+            --prefix "$PWD/current" \
+            --header-title "GCC gcov-based code coverage comparison" \
+            --title "$REPOSITORY at ${{ needs.commits.outputs.current }}" \
+            --baseline-title "${{ needs.commits.outputs.baseline }}" \
+            --output-directory comparison > genhtml.log
+          cat genhtml.log
+
+      - name: Upload comparison report
+        id: upload
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-comparison
+          path: comparison/
+
+      - name: Write job summary
+        env:
+          BASELINE: ${{ needs.commits.outputs.baseline }}
+          CURRENT: ${{ needs.commits.outputs.current }}
+          ARTIFACT_URL: ${{ steps.upload.outputs.artifact-url }}
+        run: |
+          cat << 'EOF' > summary.py
+          import html, os, pathlib, re
+
+          url = f"https://github.com/{os.environ['REPOSITORY']}"
+          baseline, current = os.environ['BASELINE'], os.environ['CURRENT']
+          # The categories of `genhtml` for code that needs attention.
+          categories = {
+              'UNC': 'New code that is not covered',
+              'LBC': 'Unchanged code that has lost its coverage',
+              'UIC': 'Unchanged code that is newly counted and not covered',
+          }
+          found = {category: [] for category in categories}
+          root = pathlib.Path('comparison')
+          for page in sorted(root.rglob('*.gcov.html')):
+              file = str(page.relative_to(root)).removesuffix('.gcov.html')
+              for row in page.read_text().splitlines():
+                  number = re.search(r'id="L(\d+)"', row)
+                  if number is None:
+                      continue
+                  for category in categories:
+                      if f'tla{category}' in row:
+                          found[category].append((file, int(number[1])))
+
+          print('### Coverage comparison, GCC gcov-based\n')
+          print(f'[`{baseline[:12]}`]({url}/commit/{baseline}) (baseline) and [`{current[:12]}`]({url}/commit/{current}), merged across all configurations.\n')
+          for category, meaning in categories.items():
+              print(f'**{meaning} (`{category}`): {len(found[category])} lines**\n')
+              for file, line in found[category]:
+                  code = (pathlib.Path('current') / file).read_text().splitlines()[line - 1].strip()
+                  print(f'- [`{file}:{line}`]({url}/blob/{current}/{file}#L{line}): <code>{html.escape(code)}</code>')
+              print()
+          print('A line is listed if the line itself or one of its branches is not covered. gcov does not show code inside macros.\n')
+          print(f"[Download the HTML report]({os.environ['ARTIFACT_URL']}).")
+
+          # The totals in the log must agree with what was found in the pages.
+          log = pathlib.Path('genhtml.log').read_text().split('Overall coverage rate:')[1]
+          for category in categories:
+              assert bool(found[category]) == bool(re.search(rf'^ +{category}\.*:', log, re.M)), category
+          EOF
+          python3 summary.py >> "$GITHUB_STEP_SUMMARY"
