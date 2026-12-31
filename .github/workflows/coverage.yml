@@ -274,7 +274,7 @@ jobs:
       - name: Install dependencies
         run: |
           apt-get update
-          apt-get install --no-install-recommends -y ca-certificates clang cmake curl libc6-dev libcapture-tiny-perl libclang-rt-dev libdatetime-perl libtimedate-perl llvm make
+          apt-get install --no-install-recommends -y ca-certificates clang cmake curl libc6-dev libcapture-tiny-perl libclang-rt-dev libdatetime-perl libtimedate-perl llvm make patch
 
       - &INSTALL_LCOV
         name: Install LCOV
@@ -296,6 +296,34 @@ jobs:
           cmake --version
 
       - *FETCH_SOURCE
+
+      - name: Patch source
+        # The macro checks at compile time that an argument is constant. Clang
+        # counts the branches of its `switch`, half of which are never taken.
+        # An `enum` makes the same check without branches. The number of lines
+        # must not change, as the "merge" job uses the unpatched source.
+        run: |
+          patch --directory=secp256k1 --strip=1 << 'EOF'
+          --- a/src/util.h
+          +++ b/src/util.h
+          @@ -88,10 +88,10 @@
+            */
+           #define ASSERT_INT_CONST_AND_DO(expr, stmt) do { \
+          -    switch(42) { \
+          -        /* C allows only integer constant expressions as case labels. */ \
+          -        case /* ERROR: integer argument is not constant */ (expr): \
+          -            break; \
+          -        default: ; \
+          -    } \
+          +    { \
+          +        enum { \
+          +            /* C allows only integer constant expressions as enumerators. */ \
+          +            int_const = /* ERROR: integer argument is not constant */ (expr) \
+          +        }; \
+          +    } \
+               stmt; \
+           } while(0)
+          EOF
 
       - name: Configure
         run: |
