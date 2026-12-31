@@ -274,7 +274,19 @@ jobs:
       - name: Install dependencies
         run: |
           apt-get update
-          apt-get install --no-install-recommends -y ca-certificates clang cmake curl libc6-dev libclang-rt-dev llvm make
+          apt-get install --no-install-recommends -y ca-certificates clang cmake curl libc6-dev libcapture-tiny-perl libclang-rt-dev libdatetime-perl libtimedate-perl llvm make
+
+      - &INSTALL_LCOV
+        name: Install LCOV
+        # The tools are Perl scripts that run from the unpacked tarball.
+        run: |
+          LCOV_TARBALL="lcov-${LCOV_VERSION}.tar.gz"
+          curl --location --fail --retry 5 --retry-delay 30 --retry-all-errors --remote-name "https://github.com/linux-test-project/lcov/releases/download/v${LCOV_VERSION}/${LCOV_TARBALL}"
+          echo "${LCOV_SHA256}  ${LCOV_TARBALL}" | sha256sum --check
+          mkdir /opt/lcov
+          tar -xf "${LCOV_TARBALL}" -C /opt/lcov --strip-components=1
+          rm "${LCOV_TARBALL}"
+          echo /opt/lcov/bin >> "$GITHUB_PATH"
 
       - name: Toolchain versions
         run: |
@@ -314,15 +326,30 @@ jobs:
         # The exclusions match the ones in the "coverage" job, plus the
         # Wycheproof test vectors and the macros in the public headers, which
         # only Clang counts as code.
+        #
+        # llvm-cov can export tracefiles itself, but it does not list the
+        # branches of a line in the same order for each binary, so merging
+        # them would mix up the branches.
         run: |
           mkdir coverage
           cp commit.txt coverage/
           for binary in noverify_tests exhaustive_tests; do
             llvm-profdata merge --sparse --output="$binary.profdata" "profiles/$binary"/*.profraw
-            llvm-cov export --format=lcov \
+            # llvm2lcov does not use the expansions, which are most of the data.
+            llvm-cov export --format=text --skip-expansions \
               --instr-profile="$binary.profdata" \
-              --ignore-filename-regex='/(contrib|include|src/wycheproof)/|/(ctime_tests|test|unit_test)[^/]*$' \
-              "build/bin/$binary" > "coverage/$binary.info"
+              "build/bin/$binary" > "$binary.json"
+            # The consistency checks reject some of llvm-cov's data.
+            llvm2lcov --rc check_data_consistency=0 \
+              --branch-coverage \
+              --exclude '*/contrib/*' \
+              --exclude '*/include/*' \
+              --exclude '*/src/wycheproof/*' \
+              --exclude '*/ctime_tests*' \
+              --exclude '*/test*' \
+              --exclude '*/unit_test*' \
+              --output "coverage/$binary.info" \
+              "$binary.json"
             # Fail if there is nothing to report.
             grep -q '^DA:' "coverage/$binary.info"
           done
@@ -351,16 +378,7 @@ jobs:
 
       - *INSTALL_GCOVR
 
-      - name: Install LCOV
-        # The tools are Perl scripts that run from the unpacked tarball.
-        run: |
-          LCOV_TARBALL="lcov-${LCOV_VERSION}.tar.gz"
-          curl --location --fail --retry 5 --retry-delay 30 --retry-all-errors --remote-name "https://github.com/linux-test-project/lcov/releases/download/v${LCOV_VERSION}/${LCOV_TARBALL}"
-          echo "${LCOV_SHA256}  ${LCOV_TARBALL}" | sha256sum --check
-          mkdir /opt/lcov
-          tar -xf "${LCOV_TARBALL}" -C /opt/lcov --strip-components=1
-          rm "${LCOV_TARBALL}"
-          echo /opt/lcov/bin >> "$GITHUB_PATH"
+      - *INSTALL_LCOV
 
       - name: Download gcovr reports
         uses: actions/download-artifact@v8
