@@ -342,6 +342,7 @@ jobs:
             # The consistency checks reject some of llvm-cov's data.
             llvm2lcov --rc check_data_consistency=0 \
               --branch-coverage \
+              --test-name "$binary" \
               --exclude '*/contrib/*' \
               --exclude '*/include/*' \
               --exclude '*/src/wycheproof/*' \
@@ -461,6 +462,7 @@ jobs:
             --filter brace,blank,function,region \
             --merge-aliases \
             --flat \
+            --show-details \
             --prefix "$PWD/secp256k1" \
             --header-title "Clang source-based code coverage" \
             --title "${{ inputs.repository || 'bitcoin-core/secp256k1' }} at $(cat commit.txt)" \
