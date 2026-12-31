@@ -438,9 +438,10 @@ jobs:
           EOF
           lcov --config-file lcovrc "$@" --output-file clang-merged.info
           # Each binary has its own copy of a static function, so count the
-          # functions that are defined at the same place as one.
+          # functions that are defined at the same place as one. llvm-cov
+          # counts some preprocessor directives as code, so filter them out.
           genhtml --config-file lcovrc clang-merged.info \
-            --filter brace,blank,function,region \
+            --filter brace,blank,directive,function,region \
             --merge-aliases \
             --flat \
             --prefix "$PWD/secp256k1" \
