@@ -389,16 +389,16 @@ jobs:
           gcovr --root secp256k1 "$@" \
             --merge-mode-functions=separate \
             --html-details coverage/index.html \
-            --html-title "Code coverage of ${{ inputs.repository || 'bitcoin-core/secp256k1' }} at $COMMIT" \
+            --html-title "GCC gcov-based code coverage of ${{ inputs.repository || 'bitcoin-core/secp256k1' }} at $COMMIT" \
             --markdown summary.md \
-            --markdown-title 'Coverage: merged' \
+            --markdown-title 'Coverage: merged, GCC gcov-based' \
             --markdown-heading-level 3 \
             --markdown-file-link "https://github.com/${{ inputs.repository || 'bitcoin-core/secp256k1' }}/blob/$COMMIT/{file}" \
             --print-summary
           # gcovr takes the title as plain text, so turn the commit ID in
           # the heading of each page into a link. The heading itself is a link
           # to the index page, which has to end before the commit ID.
-          sed -i "s|^\( *Code coverage of .* at \)$COMMIT\$|\1</a><a href=\"https://github.com/${{ inputs.repository || 'bitcoin-core/secp256k1' }}/commit/$COMMIT\">$COMMIT|" coverage/*.html
+          sed -i "s|^\( *GCC gcov-based code coverage of .* at \)$COMMIT\$|\1</a><a href=\"https://github.com/${{ inputs.repository || 'bitcoin-core/secp256k1' }}/commit/$COMMIT\">$COMMIT|" coverage/*.html
           test -z "$(grep -L "/commit/$COMMIT\"" coverage/*.html)"
 
       - name: Upload merged gcovr report
@@ -430,7 +430,8 @@ jobs:
             --merge-aliases \
             --flat \
             --prefix "$PWD/secp256k1" \
-            --title "${{ inputs.repository || 'bitcoin-core/secp256k1' }} at $(cat commit.txt), Clang" \
+            --header-title "Clang source-based code coverage" \
+            --title "${{ inputs.repository || 'bitcoin-core/secp256k1' }} at $(cat commit.txt)" \
             --output-directory clang-coverage > genhtml.log
           cat genhtml.log
 
@@ -489,7 +490,7 @@ jobs:
             echo
             echo "[Download the HTML report]($ARTIFACT_URL)."
             echo
-            echo '### Coverage: merged, Clang'
+            echo '### Coverage: merged, Clang source-based'
             echo
             echo '| | Coverage | Covered | Total |'
             echo '|:--|--:|--:|--:|'
