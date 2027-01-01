@@ -40,6 +40,8 @@ The `VERIFY` checks are omitted: the GCC builds use the source tree's `Coverage`
 |------------------|-----------|--------|-------|
 | [Debian](https://www.debian.org/) stable | GCC (default), Clang (default) | [![Coverage](https://github.com/hebasto/secp256k1-nightly/actions/workflows/coverage.yml/badge.svg?event=workflow_run)](https://github.com/hebasto/secp256k1-nightly/actions/workflows/coverage.yml?query=event%3Aworkflow_run) | Wide multiplication: `int128` with x86_64 assembly, `int128_struct` and `int64` without assembly <br> Library code only: tests and `contrib` snippets are excluded <br> Benchmarks and examples are not built |
 
+To see how an upstream pull request changes the GCC coverage, run the [PR Coverage](https://github.com/hebasto/secp256k1-nightly/actions/workflows/pr-coverage.yml) workflow manually with its number. It compares the head of the pull request with the commit where it branched off `master`. Its summary page lists new code that is not covered and unchanged code that has lost its coverage, and the `pr-coverage-<number>` artifact holds the HTML report. It builds both commits in the three configurations above, with all modules enabled. The tests use random data, so [a few lines](https://github.com/hebasto/secp256k1-nightly/issues/41) may be reported as having lost their coverage by chance. It reports nothing to CDash and does not change the published reports.
+
 ## Memory Safety
 
 A port of [bitcoin-core/secp256k1#2014](https://github.com/bitcoin-core/secp256k1/pull/2014).
